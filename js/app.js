@@ -43,8 +43,11 @@ function svgEl(tag, attrs = {}) {
   return e;
 }
 
-// ─── State ────────────────────────────────────────────────────────────────────
-let activeCat = null;
+// ─── Sheet state ──────────────────────────────────────────────────────────────
+let sheetOpen        = false;
+let sheetCatId       = null;
+let savedScrollY     = 0;
+let sheetOpenedAt    = 0; // timestamp of last open, to guard against immediate close
 
 // ─── Draw radar ───────────────────────────────────────────────────────────────
 function drawRadar() {
@@ -54,7 +57,6 @@ function drawRadar() {
   // ── Grid ────────────────────────────────────────────────────────────────────
   const gridG = svgEl('g', { class: 'grid-layer' });
 
-  // Axis lines
   for (let i = 0; i < N; i++) {
     const end = polarPt(i, CFG.maxR);
     gridG.appendChild(svgEl('line', {
@@ -64,14 +66,12 @@ function drawRadar() {
     }));
   }
 
-  // Grid rings (hexagons)
   for (let ring = 1; ring <= CFG.rings; ring++) {
     const r   = (ring / CFG.scale) * CFG.maxR;
     const pts = Array.from({ length: N }, (_, i) => polarPt(i, r));
     const cls = ring === CFG.rings ? 'grid-ring outer' : 'grid-ring';
     gridG.appendChild(svgEl('polygon', { points: polyStr(pts), class: cls }));
 
-    // Score labels alongside top-right axis (between Research and IxD)
     if (ring < CFG.rings) {
       const lp = polarPt(0, r);
       const lbl = svgEl('text', { x: lp.x + 7, y: lp.y + 3, class: 'ring-label' });
@@ -110,27 +110,24 @@ function drawRadar() {
   });
 
   // ── Dots + hit targets ──────────────────────────────────────────────────────
-  // Lay hit targets first (below labels), dots above
   const hitsG = svgEl('g', { class: 'hits-layer' });
   const dotsG = svgEl('g', { class: 'dots-layer' });
 
   SKILLS_DATA.forEach((cat, i) => {
     const pt  = scorePt(i, cat.score);
-    const del = 600 + i * 80; // stagger delay ms
+    const del = 600 + i * 80;
 
-    // Hit target (keyboard + mouse)
     const hit = svgEl('circle', {
       cx: pt.x, cy: pt.y,
       r:  CFG.hitR,
       class: 'hit-target',
       tabindex: '0',
       role: 'button',
-      'aria-label': `${cat.label}, interest score ${cat.score.toFixed(1)} out of 5. Press Enter to explore subcategories.`,
+      'aria-label': `${cat.label}, interest score ${cat.score.toFixed(1)} out of 5. Press Enter to see subcategories.`,
       'data-id': cat.id,
     });
     hitsG.appendChild(hit);
 
-    // Data dot
     const dot = svgEl('circle', {
       cx: pt.x, cy: pt.y,
       r:  CFG.dotR,
@@ -144,13 +141,11 @@ function drawRadar() {
   svg.appendChild(hitsG);
   svg.appendChild(dotsG);
 
-  // Trigger dot pop-in after they're in DOM
   requestAnimationFrame(() => {
     svg.querySelectorAll('.data-dot').forEach((dot, i) => {
       const del = 600 + i * 80;
       setTimeout(() => {
-        dot.style.animation = `dotPop 400ms cubic-bezier(0.34,1.56,0.64,1) forwards`;
-        dot.style.opacity   = '1';
+        dot.style.animation = 'dotPop 400ms cubic-bezier(0.34,1.56,0.64,1) forwards';
       }, del);
     });
   });
@@ -163,7 +158,6 @@ function drawRadar() {
     const lx = CFG.cx + CFG.labelR * Math.cos(a);
     const ly = CFG.cy + CFG.labelR * Math.sin(a);
 
-    // Text-anchor: start for right side, end for left, middle for top/bottom
     const cosVal = Math.cos(a);
     const anchor = Math.abs(cosVal) < 0.2 ? 'middle'
                  : cosVal > 0             ? 'start'
@@ -196,69 +190,76 @@ function drawRadar() {
     document.head.appendChild(style);
   }
 
-  attachSVGEvents(svg);
+  attachEvents();
 }
 
 // ─── Events ───────────────────────────────────────────────────────────────────
-function attachSVGEvents(svg) {
-  // Delegate pointer events from the SVG
+function attachEvents() {
+  const svg = document.getElementById('radar-svg');
+
   svg.addEventListener('mouseover', e => {
     const el = e.target.closest('[data-id]');
     if (!el) return;
-    onHover(el.dataset.id, el);
+    onHover(el.dataset.id);
   });
 
   svg.addEventListener('mouseout', e => {
     const el   = e.target.closest('[data-id]');
     const toEl = e.relatedTarget?.closest('[data-id]');
-    if (!el || toEl === el) return;
-    // Only dismiss if not moving to another element with same id
+    if (!el) return;
     if (toEl?.dataset?.id !== el.dataset.id) onLeave(el.dataset.id);
   });
 
   svg.addEventListener('click', e => {
     const el = e.target.closest('[data-id]');
-    if (el) showDetail(el.dataset.id);
+    if (el) openSheet(el.dataset.id);
   });
 
   svg.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const el = e.target.closest('[data-id]');
-    if (el) { e.preventDefault(); showDetail(el.dataset.id); }
+    if (el) { e.preventDefault(); openSheet(el.dataset.id); }
   });
 
-  // Legend
+  // Legend clicks
   document.getElementById('legend').addEventListener('click', e => {
     const el = e.target.closest('[data-id]');
-    if (el) showDetail(el.dataset.id);
+    if (el) openSheet(el.dataset.id);
   });
 
-  // Back button
-  document.getElementById('back-btn').addEventListener('click', showOverview);
+  // Sheet close button
+  document.getElementById('sheet-close').addEventListener('click', closeSheet);
+
+  // Close on outside click (capture phase so it runs before other handlers)
+  document.addEventListener('click', e => {
+    if (!sheetOpen) return;
+    if (Date.now() - sheetOpenedAt < 300) return;  // ignore clicks within 300ms of opening
+    const sheet = document.getElementById('sheet');
+    if (sheet.contains(e.target)) return;          // inside sheet — ignore
+    if (e.target.closest('[data-id]')) return;      // category click — openSheet handles it
+    closeSheet();
+  }, true);
 }
 
 // ─── Hover ────────────────────────────────────────────────────────────────────
-function onHover(id, sourceEl) {
+function onHover(id) {
   const cat = catById(id);
   if (!cat) return;
 
-  // Activate dot
   dotEl(id)?.classList.add('data-dot--active');
-
-  // Highlight label
   labelEl(id)?.classList.add('axis-label--active');
 
-  // Show tooltip above the dot
-  const svg   = document.getElementById('radar-svg');
-  const svgBB = svg.getBoundingClientRect();
-  const i     = SKILLS_DATA.findIndex(c => c.id === id);
-  const pt    = scorePt(i, cat.score);
+  const svg    = document.getElementById('radar-svg');
+  const svgBB  = svg.getBoundingClientRect();
+  const i      = SKILLS_DATA.findIndex(c => c.id === id);
+  const pt     = scorePt(i, cat.score);
   const scaleX = svgBB.width  / CFG.vbW;
   const scaleY = svgBB.height / CFG.vbH;
-  const sx = svgBB.left + pt.x * scaleX;
-  const sy = svgBB.top  + pt.y * scaleY;
 
-  showTooltip(cat, sx, sy);
+  showTooltip(cat,
+    svgBB.left + pt.x * scaleX,
+    svgBB.top  + pt.y * scaleY
+  );
 }
 
 function onLeave(id) {
@@ -267,15 +268,9 @@ function onLeave(id) {
   hideTooltip();
 }
 
-function dotEl(id) {
-  return document.querySelector(`.data-dot[data-id="${id}"]`);
-}
-function labelEl(id) {
-  return document.querySelector(`.axis-label[data-id="${id}"]`);
-}
-function catById(id) {
-  return SKILLS_DATA.find(c => c.id === id) || null;
-}
+function dotEl(id)   { return document.querySelector(`.data-dot[data-id="${id}"]`); }
+function labelEl(id) { return document.querySelector(`.axis-label[data-id="${id}"]`); }
+function catById(id) { return SKILLS_DATA.find(c => c.id === id) || null; }
 
 // ─── Tooltip ──────────────────────────────────────────────────────────────────
 function showTooltip(cat, screenX, screenY) {
@@ -304,6 +299,7 @@ function buildLegend() {
       class="legend-item"
       data-id="${cat.id}"
       role="listitem"
+      style="--item-color:${cat.color}"
       aria-label="${cat.label}: ${cat.score.toFixed(1)} out of 5"
     >
       <span class="legend-dot" style="background:${cat.color}" aria-hidden="true"></span>
@@ -313,26 +309,35 @@ function buildLegend() {
   `).join('');
 }
 
-// ─── Detail view ──────────────────────────────────────────────────────────────
-function showDetail(id) {
-  const cat = catById(id);
-  if (!cat) return;
-  activeCat = id;
-  hideTooltip();
-  onLeave(id);
+// ─── Selected state (legend + label highlight) ────────────────────────────────
+function setSelected(id) {
+  // Legend items
+  document.querySelectorAll('.legend-item').forEach(el => {
+    el.classList.toggle('legend-item--selected', el.dataset.id === id);
+  });
+  // Axis labels
+  document.querySelectorAll('.axis-label').forEach(el => {
+    el.classList.toggle('axis-label--selected', el.dataset.id === id);
+  });
+}
 
-  // Populate
-  document.getElementById('detail-dot').style.background = cat.color;
-  document.getElementById('detail-name').textContent      = cat.label;
-  document.getElementById('detail-desc').textContent      = cat.description;
+function clearSelected() {
+  document.querySelectorAll('.legend-item--selected, .axis-label--selected')
+    .forEach(el => el.classList.remove('legend-item--selected', 'axis-label--selected'));
+}
 
-  const bars = document.getElementById('detail-bars');
-  bars.innerHTML = cat.subcategories.map((sub, idx) => `
-    <div class="bar-row" role="listitem" style="animation-delay:${50 + idx * 60}ms">
+// ─── Sheet: populate ──────────────────────────────────────────────────────────
+function populateSheet(cat) {
+  document.getElementById('sheet-dot').style.background = cat.color;
+  document.getElementById('sheet-name').textContent     = cat.label;
+  document.getElementById('sheet-desc').textContent     = cat.description;
+
+  document.getElementById('sheet-bars').innerHTML = cat.subcategories.map((sub, idx) => `
+    <div class="bar-row" role="listitem" style="animation-delay:${40 + idx * 50}ms">
       <div class="bar-label">${sub.label}</div>
       <div class="bar-track" aria-hidden="true">
         <div class="bar-fill"
-          style="--w:${(sub.score / 5) * 100}%; --bar-color:${cat.color}; animation-delay:${80 + idx * 60}ms">
+          style="--w:${(sub.score / 5) * 100}%; --bar-color:${cat.color}; animation-delay:${60 + idx * 50}ms">
         </div>
         <div class="bar-ticks">
           ${[0,1,2,3,4].map(() => '<div class="bar-tick"></div>').join('')}
@@ -344,43 +349,56 @@ function showDetail(id) {
       </div>
     </div>
   `).join('');
-
-  transition('screen-overview', 'screen-detail', () => {
-    document.getElementById('back-btn').focus();
-  });
 }
 
-// ─── Overview ──────────────────────────────────────────────────────────────────
-function showOverview() {
-  const prev = activeCat;
-  activeCat  = null;
+// ─── Sheet: open ──────────────────────────────────────────────────────────────
+function openSheet(id) {
+  const cat    = catById(id);
+  if (!cat) return;
 
-  transition('screen-detail', 'screen-overview', () => {
-    if (prev) {
-      const el = document.querySelector(`#legend [data-id="${prev}"]`);
-      if (el) el.focus();
-    }
-  });
+  const wasOpen = sheetOpen;
+  const sameId  = sheetCatId === id;
+
+  if (sameId && wasOpen) return; // no-op: already showing this category
+
+  sheetCatId = id;
+  sheetOpen  = true;
+  hideTooltip();
+
+  populateSheet(cat);
+  setSelected(id);
+
+  const sheet = document.getElementById('sheet');
+
+  if (!wasOpen) {
+    // First open: save scroll position, scroll to top, slide up
+    savedScrollY  = window.scrollY;
+    sheetOpenedAt = Date.now();
+    sheet.setAttribute('aria-hidden', 'false');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    requestAnimationFrame(() => sheet.classList.add('sheet--open'));
+  } else {
+    // Switching category: flash content, no re-slide
+    sheet.classList.add('sheet--updating');
+    setTimeout(() => sheet.classList.remove('sheet--updating'), 150);
+  }
 }
 
-// ─── Screen transition ────────────────────────────────────────────────────────
-function transition(fromId, toId, onDone) {
-  const from = document.getElementById(fromId);
-  const to   = document.getElementById(toId);
+// ─── Sheet: close ─────────────────────────────────────────────────────────────
+function closeSheet() {
+  if (!sheetOpen) return;
+  sheetOpen  = false;
+  sheetCatId = null;
 
-  from.classList.add('screen--exit');
+  const sheet = document.getElementById('sheet');
+  sheet.classList.remove('sheet--open');
+  sheet.setAttribute('aria-hidden', 'true');
+  clearSelected();
 
+  // Restore scroll after the slide-out animation finishes
   setTimeout(() => {
-    from.classList.remove('active', 'screen--exit');
-    from.setAttribute('aria-hidden', 'true');
-
-    to.classList.add('active', 'screen--enter');
-    to.removeAttribute('aria-hidden');
-
-    if (onDone) onDone();
-
-    setTimeout(() => to.classList.remove('screen--enter'), 300);
-  }, 180);
+    window.scrollTo({ top: savedScrollY, behavior: 'smooth' });
+  }, 320);
 }
 
 // ─── Init ─────────────────────────────────────────────────────────────────────

@@ -10,14 +10,12 @@
   <a class="skip-link" href="#main">Skip to content</a>
 
   <div id="app">
-
-    <!-- ── Overview screen ───────────────────────────────────────── -->
     <section
-      id="screen-overview"
-      class="screen active"
+      id="main"
+      class="page"
       aria-labelledby="page-title"
     >
-      <div id="main" class="container">
+      <div class="container">
 
         <header class="page-header">
           <h1 id="page-title">Current interests</h1>
@@ -59,47 +57,40 @@
 
       </div>
     </section>
+  </div>
 
-    <!-- ── Detail screen ─────────────────────────────────────────── -->
-    <section
-      id="screen-detail"
-      class="screen"
-      aria-hidden="true"
-      aria-labelledby="detail-name"
-    >
-      <div class="container">
-
-        <header class="detail-header">
-          <button id="back-btn" class="back-btn">
-            <span class="back-icon" aria-hidden="true">←</span>
-            Overview
-          </button>
-          <div class="detail-title">
-            <span
-              id="detail-dot"
-              class="detail-color-dot"
-              aria-hidden="true"
-            ></span>
-            <h2 id="detail-name"></h2>
-          </div>
-        </header>
-
-        <p id="detail-desc" class="detail-desc"></p>
-
-        <div
-          id="detail-bars"
-          class="detail-bars"
-          role="list"
-          aria-label="Subcategory interest scores"
-        ></div>
-
-        <p class="detail-note">
-          Interest scores (1–5) from self-assessment quiz, February 2026.
-        </p>
-
-      </div>
-    </section>
-
+  <!-- ── Bottom sheet ───────────────────────────────────────────── -->
+  <div
+    id="sheet"
+    class="sheet"
+    role="dialog"
+    aria-modal="false"
+    aria-hidden="true"
+    aria-labelledby="sheet-name"
+  >
+    <div class="sheet-inner">
+      <header class="sheet-header">
+        <div class="sheet-title">
+          <span id="sheet-dot" class="sheet-dot" aria-hidden="true"></span>
+          <h2 id="sheet-name"></h2>
+        </div>
+        <button
+          id="sheet-close"
+          class="sheet-close"
+          aria-label="Close panel"
+        >×</button>
+      </header>
+      <p id="sheet-desc" class="sheet-desc"></p>
+      <div
+        id="sheet-bars"
+        class="sheet-bars"
+        role="list"
+        aria-label="Subcategory interest scores"
+      ></div>
+      <p class="sheet-note">
+        Interest scores (1–5) from self-assessment quiz, February 2026.
+      </p>
+    </div>
   </div>
 
   <footer class="page-footer" aria-hidden="true">
